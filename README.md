@@ -10,6 +10,7 @@ Aplicación Android Push-to-Talk (PTT), inspirada en el uso de radios: mantener 
 - Transporte de voz PCM mono a 16 kHz mediante TCP en la red Wi-Fi local.
 - Botón PTT de mantener presionado.
 - Servicio en primer plano para mantener el ciclo de vida de la conexión.
+- Durante la transmisión, el servicio activa el tipo de primer plano `microphone` junto con `mediaPlayback` en Android 11+; al soltar PTT vuelve a `mediaPlayback`. Requiere el permiso de micrófono concedido.
 - Navegación visual inicial para Inicio, Grupos, Canales y Perfil.
 
 ## Estado de desarrollo

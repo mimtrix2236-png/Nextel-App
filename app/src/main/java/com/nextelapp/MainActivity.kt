@@ -129,8 +129,14 @@ private fun NextelHome(serviceState: androidx.compose.runtime.State<PttForegroun
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted && fingerDown) {
-            transmitting = connection.startTalking()
-            if (!transmitting) status = "No se pudo iniciar el audio. Verificá la conexión."
+            transmitting = service?.startTalking() == true
+            if (!transmitting) {
+                status = if (service == null) {
+                    "El servicio PTT todavía se está iniciando."
+                } else {
+                    "No se pudo iniciar el audio. Verificá la conexión y los permisos."
+                }
+            }
         } else if (!granted) status = "Permiso de micrófono denegado"
     }
 
@@ -199,7 +205,7 @@ private fun NextelHome(serviceState: androidx.compose.runtime.State<PttForegroun
                         Text("Crear sala", fontSize = 12.sp)
                     }
                     Button(onClick = {
-                        connection.close()
+                        if (service != null) service.disconnect() else connection.close()
                         hostIp = ""
                         status = "Desconectado"
                         transmitting = false
@@ -270,18 +276,24 @@ private fun NextelHome(serviceState: androidx.compose.runtime.State<PttForegroun
                             color = Color.LightGray, fontSize = 9.sp)
                     }
                     Box(Modifier.fillMaxSize().background(Color.Transparent, CircleShape)
-                        .pointerInput(connection.isConnected()) {
+                        .pointerInput(connection.isConnected(), service) {
                             detectTapGestures(onPress = {
                                 fingerDown = true
                                 if (!connection.isConnected()) {
                                     status = "Primero creá o conectá una sala en la misma Wi-Fi."
                                 } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                    transmitting = connection.startTalking()
-                                    if (!transmitting) status = "No se pudo iniciar el micrófono."
+                                    transmitting = service?.startTalking() == true
+                                    if (!transmitting) {
+                                        status = if (service == null) {
+                                            "El servicio PTT todavía se está iniciando."
+                                        } else {
+                                            "No se pudo iniciar el micrófono."
+                                        }
+                                    }
                                 } else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 tryAwaitRelease()
                                 fingerDown = false
-                                connection.stopTalking()
+                                if (service != null) service.stopTalking() else connection.stopTalking()
                                 transmitting = false
                             })
                         })

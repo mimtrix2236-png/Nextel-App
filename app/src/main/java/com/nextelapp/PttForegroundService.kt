@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -54,6 +55,55 @@ class PttForegroundService : Service() {
         }
     }
 
+    /**
+     * Activa el tipo de servicio de primer plano de micrófono antes de abrir AudioRecord.
+     * En Android 11+ esto permite mantener la captura PTT si la actividad pasa a segundo plano.
+     */
+    fun startTalking(): Boolean {
+        if (!setMicrophoneForeground(active = true)) return false
+        val started = connection.startTalking()
+        if (!started) setMicrophoneForeground(active = false)
+        return started
+    }
+
+    fun stopTalking() {
+        connection.stopTalking()
+        setMicrophoneForeground(active = false)
+    }
+
+    fun disconnect() {
+        stopTalking()
+        connection.close()
+    }
+
+    private fun setMicrophoneForeground(active: Boolean): Boolean {
+        val notificationText = if (active) "Transmitiendo audio" else currentStatus
+        return try {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                    val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                        if (active) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                    startForeground(NOTIFICATION_ID, buildNotification(notificationText), types)
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        buildNotification(notificationText),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                }
+                else -> startForeground(NOTIFICATION_ID, buildNotification(notificationText))
+            }
+            true
+        } catch (e: SecurityException) {
+            currentStatus = "Android no autorizó la captura PTT: ${e.localizedMessage ?: "permiso de micrófono requerido"}"
+            statusListener?.invoke(currentStatus)
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(currentStatus))
+            false
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_HOST -> connection.host()
@@ -61,7 +111,7 @@ class PttForegroundService : Service() {
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty()
                 if (ip.isNotBlank()) connection.connect(ip)
             }
-            ACTION_DISCONNECT -> connection.close()
+            ACTION_DISCONNECT -> disconnect()
             ACTION_START, null -> Unit
         }
         return START_STICKY
