@@ -139,7 +139,10 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         } finally {
             peers.remove(peer)
             try { peer.socket.close() } catch (_: Exception) { }
-            if (hosting) updateHostStatus()
+            if (hosting) {
+                if (peers.isEmpty()) stopTalking()
+                updateHostStatus()
+            }
         }
     }
 
@@ -162,6 +165,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
             connected.set(false)
             try { socket?.close() } catch (_: Exception) { }
             socket = null
+            stopTalking()
         }
     }
 
@@ -228,7 +232,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         }
     }
 
-    fun startTalking(): Boolean {
+    @Synchronized fun startTalking(): Boolean {
         if (!isConnected() || !sending.compareAndSet(false, true)) return false
         return try {
             val min = AudioRecord.getMinBufferSize(
@@ -274,7 +278,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         }
     }
 
-    fun stopTalking() {
+    @Synchronized fun stopTalking() {
         sending.set(false)
         try { recorder?.stop() } catch (_: Exception) { }
         try { sendThread?.join(400) } catch (_: InterruptedException) {
@@ -293,7 +297,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
 
     fun isConnected(): Boolean = if (hosting) peers.isNotEmpty() else connected.get()
 
-    fun close() {
+    @Synchronized fun close() {
         stopTalking()
         connected.set(false)
         hosting = false

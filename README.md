@@ -17,6 +17,8 @@ Aplicación Android Push-to-Talk (PTT), inspirada en el uso de radios: mantener 
 
 La conexión LAN y el flujo básico de captura/envío y reproducción de audio están implementados en el código. La compilación automática está en proceso de corrección y todavía falta verificar el APK y probar el audio entre dos teléfonos reales.
 
+La captura PTT también se libera cuando una conexión cliente se interrumpe o el último participante remoto abandona la sala anfitriona. La interfaz usa un bloque de finalización garantizada para detener el micrófono si Android o Compose cancela el gesto de pulsación.
+
 La versión LAN permite hasta 16 participantes en total dentro de la misma red local y no necesita Internet. La comunicación entre redes distintas o desde otras provincias todavía no está implementada: requiere un servicio de señalización y retransmisión de audio accesible por Internet (por ejemplo, WebRTC con STUN/TURN) y su infraestructura de despliegue. No se debe presentar el modo Internet como disponible hasta desplegar y probar ese servicio. Los grupos y canales múltiples siguen pendientes.
 
 ## Identidad visual

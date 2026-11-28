@@ -291,10 +291,13 @@ private fun NextelHome(serviceState: androidx.compose.runtime.State<PttForegroun
                                         }
                                     }
                                 } else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                tryAwaitRelease()
-                                fingerDown = false
-                                if (service != null) service.stopTalking() else connection.stopTalking()
-                                transmitting = false
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    fingerDown = false
+                                    if (service != null) service.stopTalking() else connection.stopTalking()
+                                    transmitting = false
+                                }
                             })
                         })
                 }
