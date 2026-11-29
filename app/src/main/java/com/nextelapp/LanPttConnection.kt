@@ -49,73 +49,179 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var receiveTrack: AudioTrack? = null
     private var sendThread: Thread? = null
+    private val sessionEpoch = SessionEpoch()
 
+    /**
+     * Cada sala o intento de conexión recibe un identificador nuevo.
+     * Los hilos de una sesión anterior no pueden cambiar el estado de la actual.
+     */
     @Synchronized fun host() {
-        close()
+        val token = resetSessionLocked()
         hosting = true
-        Thread {
-            try {
-                val listeningServer = ServerSocket()
-                listeningServer.reuseAddress = true
-                listeningServer.bind(InetSocketAddress(PORT))
-                server = listeningServer
-                onStatus("Sala creada · IP local · esperando participantes")
-                while (!listeningServer.isClosed) {
-                    val accepted = listeningServer.accept()
-                    if (peers.size >= MAX_PARTICIPANTS - 1) {
+        Thread { runHost(token) }.also {
+            it.name = "NextelLanHost"
+            it.start()
+        }
+    }
+
+    private fun runHost(token: Long) {
+        var listeningServer: ServerSocket? = null
+        try {
+            val candidateServer = ServerSocket()
+            listeningServer = candidateServer
+            synchronized(this) {
+                if (!sessionEpoch.isCurrent(token) || !hosting) {
+                    candidateServer.close()
+                    return
+                }
+                server = candidateServer
+            }
+
+            candidateServer.reuseAddress = true
+            candidateServer.bind(InetSocketAddress(PORT))
+            if (!isCurrentHost(token)) return
+
+            onStatus("Sala creada · IP local · esperando participantes")
+            while (isCurrentHost(token) && !candidateServer.isClosed) {
+                val accepted = candidateServer.accept()
+                try {
+                    accepted.tcpNoDelay = true
+                    var roomFull = false
+                    val peer = synchronized(this) {
+                        when {
+                            !isCurrentHost(token) -> null
+                            peers.size >= MAX_PARTICIPANTS - 1 -> {
+                                roomFull = true
+                                null
+                            }
+                            else -> Peer(accepted).also { peers.add(it) }
+                        }
+                    }
+
+                    if (peer == null) {
                         try { accepted.close() } catch (_: Exception) { }
-                        onStatus("Sala completa · máximo $MAX_PARTICIPANTS participantes, incluido el anfitrión")
+                        if (roomFull && isCurrentHost(token)) {
+                            onStatus("Sala completa · máximo $MAX_PARTICIPANTS participantes, incluido el anfitrión")
+                        }
+                        if (!isCurrentHost(token)) break
                         continue
                     }
-                    try {
-                        accepted.tcpNoDelay = true
-                        val peer = Peer(accepted)
-                        peers.add(peer)
-                        updateHostStatus()
-                        Thread { handlePeer(peer) }.also {
-                            it.name = "NextelPeer-${accepted.inetAddress.hostAddress}"
-                            it.start()
-                        }
-                    } catch (e: Exception) {
-                        try { accepted.close() } catch (_: Exception) { }
+
+                    updateHostStatus(token)
+                    Thread { handlePeer(peer, token) }.also {
+                        it.name = "NextelPeer-${accepted.inetAddress.hostAddress}"
+                        it.start()
+                    }
+                } catch (e: Exception) {
+                    try { accepted.close() } catch (_: Exception) { }
+                    if (isCurrentHost(token)) {
                         Log.e("NextelLAN", "No se pudo aceptar participante", e)
                     }
                 }
-            } catch (e: Exception) {
-                if (hosting) onStatus("No se pudo crear la sala: ${e.localizedMessage ?: "error de red"}")
-                hosting = false
             }
-        }.also { it.name = "NextelLanHost"; it.start() }
+        } catch (e: Exception) {
+            if (isCurrentHost(token)) {
+                synchronized(this) {
+                    if (isCurrentHost(token)) {
+                        hosting = false
+                        if (server === listeningServer) server = null
+                    }
+                }
+                if (sessionEpoch.isCurrent(token)) {
+                    onStatus("No se pudo crear la sala: ${e.localizedMessage ?: "error de red"}")
+                }
+            }
+        } finally {
+            synchronized(this) {
+                if (sessionEpoch.isCurrent(token) && server === listeningServer) {
+                    server = null
+                    hosting = false
+                }
+            }
+            try { listeningServer?.close() } catch (_: Exception) { }
+        }
     }
 
-    fun connect(ip: String) {
+    @Synchronized fun connect(ip: String) {
         if (hosting) {
             onStatus("Esta sala está creada en este teléfono. Otro teléfono debe ingresar esta IP.")
             return
         }
+
+        val targetIp = ip.trim()
+        if (targetIp.isBlank()) {
+            onStatus("Ingresá una IP válida para conectarte.")
+            return
+        }
+
+        val token = resetSessionLocked()
+        onStatus("Conectando a $targetIp…")
         Thread {
+            val candidate = Socket()
             try {
-                close()
-                onStatus("Conectando a $ip…")
-                val s = Socket()
-                s.tcpNoDelay = true
-                s.connect(InetSocketAddress(ip.trim(), PORT), 8000)
-                socket = s
-                clientInput = DataInputStream(BufferedInputStream(s.getInputStream()))
-                clientOutput = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
-                connected.set(true)
+                val registered = synchronized(this) {
+                    if (!sessionEpoch.isCurrent(token) || hosting) {
+                        false
+                    } else {
+                        // Registrar el socket antes de connect() permite que close()
+                        // interrumpa también un intento que todavía está negociando.
+                        socket = candidate
+                        true
+                    }
+                }
+                if (!registered) return@Thread
+
+                candidate.tcpNoDelay = true
+                candidate.connect(InetSocketAddress(targetIp, PORT), 8000)
+                val input = DataInputStream(BufferedInputStream(candidate.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(candidate.getOutputStream()))
+
+                val activated = synchronized(this) {
+                    if (!sessionEpoch.isCurrent(token) || hosting || socket !== candidate) {
+                        false
+                    } else {
+                        clientInput = input
+                        clientOutput = output
+                        connected.set(true)
+                        true
+                    }
+                }
+                if (!activated) return@Thread
+
                 onStatus("Conectado a la sala · audio PTT listo")
-                receiveClientPackets()
+                receiveClientPackets(input, token)
             } catch (e: Exception) {
-                connected.set(false)
-                onStatus("No se pudo conectar: ${e.localizedMessage ?: "revisá la IP y la Wi-Fi"}")
+                if (sessionEpoch.isCurrent(token)) {
+                    connected.set(false)
+                    onStatus("No se pudo conectar: ${e.localizedMessage ?: "revisá la IP y la Wi-Fi"}")
+                }
+            } finally {
+                finishClientSession(candidate, token)
             }
         }.also { it.name = "NextelLanConnect"; it.start() }
     }
 
-    private fun handlePeer(peer: Peer) {
+    private fun finishClientSession(sessionSocket: Socket, token: Long) {
+        try { sessionSocket.close() } catch (_: Exception) { }
+
+        val shouldStopCapture = synchronized(this) {
+            if (!sessionEpoch.isCurrent(token) || socket !== sessionSocket) {
+                false
+            } else {
+                connected.set(false)
+                socket = null
+                clientInput = null
+                clientOutput = null
+                true
+            }
+        }
+
+        if (shouldStopCapture) stopTalking()
+    }
+
+    private fun handlePeer(peer: Peer, token: Long) {
         try {
-            while (hosting && !peer.socket.isClosed) {
+            while (isCurrentHost(token) && !peer.socket.isClosed) {
                 val type = peer.input.readUnsignedByte()
                 val length = peer.input.readInt()
                 if (length < 0 || length > MAX_PACKET) throw IllegalStateException("Paquete inválido")
@@ -124,12 +230,12 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                 when (type) {
                     TYPE_AUDIO -> {
                         playAudio(payload)
-                        broadcast(TYPE_AUDIO, payload, peer)
+                        broadcast(TYPE_AUDIO, payload, peer, token)
                     }
                     TYPE_TEXT -> {
                         val message = payload.toString(Charsets.UTF_8)
-                        broadcast(TYPE_TEXT, payload, peer)
-                        onStatus("Mensaje LAN de participante: $message")
+                        broadcast(TYPE_TEXT, payload, peer, token)
+                        if (isCurrentHost(token)) onStatus("Mensaje LAN de participante: $message")
                     }
                     else -> Log.w("NextelLAN", "Tipo de paquete desconocido: $type")
                 }
@@ -137,43 +243,52 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         } catch (_: Exception) {
             // El cierre de socket es la señal normal de salida de un participante.
         } finally {
-            peers.remove(peer)
+            val removed = peers.remove(peer)
             try { peer.socket.close() } catch (_: Exception) { }
-            if (hosting) {
+            if (removed && isCurrentHost(token)) {
                 if (peers.isEmpty()) stopTalking()
-                updateHostStatus()
+                updateHostStatus(token)
             }
         }
     }
 
-    private fun receiveClientPackets() {
+    private fun receiveClientPackets(input: DataInputStream, token: Long) {
         try {
-            while (connected.get()) {
-                val type = clientInput?.readUnsignedByte() ?: break
-                val length = clientInput?.readInt() ?: break
+            while (sessionEpoch.isCurrent(token) && connected.get()) {
+                val type = input.readUnsignedByte()
+                val length = input.readInt()
                 if (length < 0 || length > MAX_PACKET) throw IllegalStateException("Paquete inválido")
                 val payload = ByteArray(length)
-                clientInput?.readFully(payload)
+                input.readFully(payload)
                 when (type) {
                     TYPE_AUDIO -> playAudio(payload)
-                    TYPE_TEXT -> onStatus("Mensaje LAN: ${payload.toString(Charsets.UTF_8)}")
+                    TYPE_TEXT -> {
+                        if (sessionEpoch.isCurrent(token)) {
+                            onStatus("Mensaje LAN: ${payload.toString(Charsets.UTF_8)}")
+                        }
+                    }
+                    else -> Log.w("NextelLAN", "Tipo de paquete desconocido: $type")
                 }
             }
         } catch (e: Exception) {
-            if (connected.get()) onStatus("Conexión interrumpida")
-        } finally {
-            connected.set(false)
-            try { socket?.close() } catch (_: Exception) { }
-            socket = null
-            stopTalking()
+            if (sessionEpoch.isCurrent(token) && connected.get()) {
+                onStatus("Conexión interrumpida")
+            }
         }
     }
 
-    private fun broadcast(type: Int, payload: ByteArray, except: Peer? = null) {
+    private fun broadcast(
+        type: Int,
+        payload: ByteArray,
+        except: Peer? = null,
+        expectedSession: Long? = null
+    ) {
+        if (expectedSession != null && !sessionEpoch.isCurrent(expectedSession)) return
         peers.forEach { peer ->
-            if (peer !== except) {
+            if (peer !== except && (expectedSession == null || sessionEpoch.isCurrent(expectedSession))) {
                 try {
                     synchronized(peer.writeLock) {
+                        if (expectedSession != null && !sessionEpoch.isCurrent(expectedSession)) return@synchronized
                         peer.output.writeByte(type)
                         peer.output.writeInt(payload.size)
                         peer.output.write(payload)
@@ -186,8 +301,9 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         }
     }
 
-    private fun sendClientPacket(type: Int, payload: ByteArray) {
+    private fun sendClientPacket(type: Int, payload: ByteArray, expectedSession: Long? = null) {
         synchronized(clientWriteLock) {
+            if (expectedSession != null && !sessionEpoch.isCurrent(expectedSession)) return
             val out = clientOutput ?: return
             out.writeByte(type)
             out.writeInt(payload.size)
@@ -202,7 +318,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         if (hosting) broadcast(TYPE_TEXT, bytes)
         else if (connected.get()) {
             try { sendClientPacket(TYPE_TEXT, bytes) }
-            catch (e: Exception) { onStatus("No se pudo enviar el mensaje") }
+            catch (_: Exception) { onStatus("No se pudo enviar el mensaje") }
         }
     }
 
@@ -234,73 +350,109 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
 
     @Synchronized fun startTalking(): Boolean {
         if (!isConnected() || !sending.compareAndSet(false, true)) return false
+        val sessionToken = sessionEpoch.current()
+        var createdRecorder: AudioRecord? = null
         return try {
             val min = AudioRecord.getMinBufferSize(
                 RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
+            if (min <= 0) throw IllegalStateException("El dispositivo no admite captura PCM mono a 16 kHz")
+
             val audio = AudioRecord(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(min * 2, 8192)
             )
+            createdRecorder = audio
             if (audio.state != AudioRecord.STATE_INITIALIZED) {
                 audio.release()
                 sending.set(false)
                 return false
             }
+
             recorder = audio
             audio.startRecording()
             sendThread = Thread {
                 val bytes = ByteArray(2048)
                 try {
-                    while (sending.get() && isConnected()) {
-                        val n = audio.read(bytes, 0, bytes.size)
-                        if (n > 0) {
-                            val packet = bytes.copyOf(n)
-                            if (hosting) broadcast(TYPE_AUDIO, packet)
-                            else sendClientPacket(TYPE_AUDIO, packet)
+                    while (sending.get() && sessionEpoch.isCurrent(sessionToken) && isConnected()) {
+                        val count = audio.read(bytes, 0, bytes.size)
+                        when {
+                            count > 0 -> {
+                                if (!sending.get() || !sessionEpoch.isCurrent(sessionToken)) break
+                                val packet = bytes.copyOf(count)
+                                if (hosting) {
+                                    broadcast(TYPE_AUDIO, packet, expectedSession = sessionToken)
+                                } else {
+                                    sendClientPacket(TYPE_AUDIO, packet, sessionToken)
+                                }
+                            }
+                            count == 0 -> Unit
+                            else -> throw IllegalStateException("AudioRecord.read devolvió $count")
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e("NextelLAN", "Error enviando audio", e)
-                    onStatus("Se perdió la conexión de audio")
+                    if (sessionEpoch.isCurrent(sessionToken)) {
+                        sending.set(false)
+                        Log.e("NextelLAN", "Error enviando audio", e)
+                        onStatus("Se perdió la conexión de audio")
+                    }
                 }
             }.also { it.name = "NextelAudioSend"; it.start() }
             true
         } catch (e: SecurityException) {
             sending.set(false)
+            releaseFailedRecorder(createdRecorder)
             onStatus("Falta permiso de micrófono")
             false
         } catch (e: Exception) {
             sending.set(false)
+            releaseFailedRecorder(createdRecorder)
             onStatus("Error de micrófono: ${e.localizedMessage}")
             false
         }
     }
 
-    @Synchronized fun stopTalking() {
-        sending.set(false)
-        try { recorder?.stop() } catch (_: Exception) { }
-        try { sendThread?.join(400) } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-        sendThread = null
-        try { recorder?.release() } catch (_: Exception) { }
-        recorder = null
+    private fun releaseFailedRecorder(audio: AudioRecord?) {
+        if (audio == null) return
+        try { audio.stop() } catch (_: Exception) { }
+        try { audio.release() } catch (_: Exception) { }
+        if (recorder === audio) recorder = null
     }
 
-    private fun updateHostStatus() {
-        onStatus("Sala activa · ${peers.size + 1}/$MAX_PARTICIPANTS participantes (incluido anfitrión)")
+    @Synchronized fun stopTalking() {
+        sending.set(false)
+        val activeRecorder = recorder
+        try { activeRecorder?.stop() } catch (_: Exception) { }
+        val activeThread = sendThread
+        if (activeThread != null && activeThread !== Thread.currentThread()) {
+            try { activeThread.join(400) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        sendThread = null
+        try { activeRecorder?.release() } catch (_: Exception) { }
+        if (recorder === activeRecorder) recorder = null
     }
+
+    @Synchronized private fun updateHostStatus(token: Long) {
+        if (isCurrentHost(token)) {
+            onStatus("Sala activa · ${peers.size + 1}/$MAX_PARTICIPANTS participantes (incluido el anfitrión)")
+        }
+    }
+
+    private fun isCurrentHost(token: Long): Boolean =
+        sessionEpoch.isCurrent(token) && hosting
 
     fun participantCount(): Int = if (hosting) peers.size + 1 else if (connected.get()) 1 else 0
 
     fun isConnected(): Boolean = if (hosting) peers.isNotEmpty() else connected.get()
 
-    @Synchronized fun close() {
-        stopTalking()
+    private fun resetSessionLocked(): Long {
+        val token = sessionEpoch.advance()
         connected.set(false)
         hosting = false
+        stopTalking()
         try { socket?.close() } catch (_: Exception) { }
         try { server?.close() } catch (_: Exception) { }
         peers.forEach { try { it.socket.close() } catch (_: Exception) { } }
@@ -311,5 +463,10 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         clientOutput = null
         try { receiveTrack?.stop(); receiveTrack?.release() } catch (_: Exception) { }
         receiveTrack = null
+        return token
+    }
+
+    @Synchronized fun close() {
+        resetSessionLocked()
     }
 }

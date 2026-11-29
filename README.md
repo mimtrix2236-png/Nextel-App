@@ -15,7 +15,9 @@ Aplicación Android Push-to-Talk (PTT), inspirada en el uso de radios: mantener 
 
 ## Estado de desarrollo
 
-La conexión LAN y el flujo básico de captura/envío y reproducción de audio están implementados en el código. La compilación automática está en proceso de corrección y todavía falta verificar el APK y probar el audio entre dos teléfonos reales.
+La conexión LAN y el flujo básico de captura/envío y reproducción de audio están implementados en el código. La compilación automática ejecuta pruebas unitarias y ensambla la variante debug; eso no sustituye una prueba de audio entre dos teléfonos reales.
+
+Cada sala o intento de conexión recibe un identificador de sesión. Al crear otra sala, reconectar o desconectarse, se invalida la sesión anterior. Los hilos de recepción conservan el socket y el flujo de entrada que les pertenecen, y solo pueden limpiar el estado si todavía son la sesión activa. Así, un intento TCP antiguo no puede cerrar ni poner como desconectada una conexión nueva.
 
 La captura PTT también se libera cuando una conexión cliente se interrumpe o el último participante remoto abandona la sala anfitriona. La interfaz usa un bloque de finalización garantizada para detener el micrófono si Android o Compose cancela el gesto de pulsación.
 
