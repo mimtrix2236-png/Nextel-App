@@ -298,9 +298,9 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     fun sendMessage(message: String) {
         val bytes = message.trim().toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty()) return
-        if (hosting) broadcast(TYPE_TEXT, bytes)
+        if (hosting) broadcast(PttPacketProtocol.TYPE_TEXT, bytes)
         else if (connected.get()) {
-            try { sendClientPacket(TYPE_TEXT, bytes) }
+            try { sendClientPacket(PttPacketProtocol.TYPE_TEXT, bytes) }
             catch (_: Exception) { onStatus("No se pudo enviar el mensaje") }
         }
     }
@@ -365,9 +365,9 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                                 if (!sending.get() || !sessionEpoch.isCurrent(sessionToken)) break
                                 val packet = bytes.copyOf(count)
                                 if (hosting) {
-                                    broadcast(TYPE_AUDIO, packet, expectedSession = sessionToken)
+                                    broadcast(PttPacketProtocol.TYPE_AUDIO, packet, expectedSession = sessionToken)
                                 } else {
-                                    sendClientPacket(TYPE_AUDIO, packet, sessionToken)
+                                    sendClientPacket(PttPacketProtocol.TYPE_AUDIO, packet, sessionToken)
                                 }
                             }
                             count == 0 -> Unit
