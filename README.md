@@ -32,3 +32,25 @@ El logo/ícono oficial aprobado por el propietario debe conservarse exactamente 
 - Android Studio reciente
 - JDK 17
 - Android SDK 35
+
+## Requisitos de red LAN y prueba entre dispositivos
+
+- El teléfono anfitrión y los clientes deben estar conectados a la misma red local y poder comunicarse entre sí por IPv4.
+- El anfitrión escucha conexiones **TCP en el puerto 8988**. El router debe permitir tráfico entre clientes de la LAN; las redes de invitados con aislamiento de dispositivos (AP/client isolation) suelen impedir la conexión.
+- Ingresá en el cliente la dirección IPv4 local que muestra el anfitrión. Si el teléfono no obtiene una IP Wi-Fi, primero conectalo a la red.
+- No se necesita Internet ni abrir/reenviar el puerto 8988 hacia Internet. No se recomienda exponer este prototipo LAN a redes públicas.
+- El audio se envía como PCM mono a 16 kHz dentro de paquetes TCP. La calidad y latencia reales dependen de los dispositivos y de la red Wi-Fi.
+- VPN, redes de invitados, aislamiento entre clientes o reglas del router pueden impedir que los teléfonos se vean aunque ambos muestren conexión Wi-Fi.
+
+### Lista de comprobación manual (pendiente de ejecutar)
+
+1. Conectar dos teléfonos a la misma Wi-Fi y anotar modelo, versión de Android y dirección IP local.
+2. En el teléfono A, tocar **Crear sala** y confirmar que aparece la IP local y el estado de sala creada.
+3. En el teléfono B, ingresar la IP de A y tocar **Conectar a una sala**.
+4. Conceder el permiso de micrófono cuando Android lo solicite.
+5. Mantener pulsado PTT en A y comprobar que B recibe el audio; soltar y repetir en sentido B → A.
+6. Repetir con la pantalla bloqueada y después de volver a primer plano para revisar el servicio y la liberación del micrófono.
+7. Desconectar B, volver a unirlo y comprobar que no quedan sesiones o transmisiones antiguas activas.
+8. Registrar latencia percibida, cortes, distancia al router y si la red usa aislamiento de clientes.
+
+Esta lista describe pruebas que deben realizarse con teléfonos físicos; una compilación exitosa y pruebas unitarias no demuestran por sí solas que el audio funcione entre dispositivos.
