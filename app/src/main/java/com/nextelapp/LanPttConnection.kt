@@ -25,9 +25,6 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     companion object {
         private const val PORT = 8988
         private const val RATE = 16000
-        private const val TYPE_AUDIO = 1
-        private const val TYPE_TEXT = 2
-        private const val MAX_PACKET = 64 * 1024
         private const val MAX_PARTICIPANTS = 16
     }
 
@@ -222,22 +219,18 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     private fun handlePeer(peer: Peer, token: Long) {
         try {
             while (isCurrentHost(token) && !peer.socket.isClosed) {
-                val type = peer.input.readUnsignedByte()
-                val length = peer.input.readInt()
-                if (length < 0 || length > MAX_PACKET) throw IllegalStateException("Paquete inválido")
-                val payload = ByteArray(length)
-                peer.input.readFully(payload)
-                when (type) {
-                    TYPE_AUDIO -> {
-                        playAudio(payload)
-                        broadcast(TYPE_AUDIO, payload, peer, token)
+                val packet = PttPacketProtocol.read(peer.input)
+                when (packet.type) {
+                    PttPacketProtocol.TYPE_AUDIO -> {
+                        playAudio(packet.payload)
+                        broadcast(PttPacketProtocol.TYPE_AUDIO, packet.payload, peer, token)
                     }
-                    TYPE_TEXT -> {
-                        val message = payload.toString(Charsets.UTF_8)
-                        broadcast(TYPE_TEXT, payload, peer, token)
+                    PttPacketProtocol.TYPE_TEXT -> {
+                        val message = packet.payload.toString(Charsets.UTF_8)
+                        broadcast(PttPacketProtocol.TYPE_TEXT, packet.payload, peer, token)
                         if (isCurrentHost(token)) onStatus("Mensaje LAN de participante: $message")
                     }
-                    else -> Log.w("NextelLAN", "Tipo de paquete desconocido: $type")
+                    else -> Log.w("NextelLAN", "Tipo de paquete desconocido: ${packet.type}")
                 }
             }
         } catch (_: Exception) {
@@ -255,19 +248,15 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     private fun receiveClientPackets(input: DataInputStream, token: Long) {
         try {
             while (sessionEpoch.isCurrent(token) && connected.get()) {
-                val type = input.readUnsignedByte()
-                val length = input.readInt()
-                if (length < 0 || length > MAX_PACKET) throw IllegalStateException("Paquete inválido")
-                val payload = ByteArray(length)
-                input.readFully(payload)
-                when (type) {
-                    TYPE_AUDIO -> playAudio(payload)
-                    TYPE_TEXT -> {
+                val packet = PttPacketProtocol.read(input)
+                when (packet.type) {
+                    PttPacketProtocol.TYPE_AUDIO -> playAudio(packet.payload)
+                    PttPacketProtocol.TYPE_TEXT -> {
                         if (sessionEpoch.isCurrent(token)) {
-                            onStatus("Mensaje LAN: ${payload.toString(Charsets.UTF_8)}")
+                            onStatus("Mensaje LAN: ${packet.payload.toString(Charsets.UTF_8)}")
                         }
                     }
-                    else -> Log.w("NextelLAN", "Tipo de paquete desconocido: $type")
+                    else -> Log.w("NextelLAN", "Tipo de paquete desconocido: ${packet.type}")
                 }
             }
         } catch (e: Exception) {
@@ -289,10 +278,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                 try {
                     synchronized(peer.writeLock) {
                         if (expectedSession != null && !sessionEpoch.isCurrent(expectedSession)) return@synchronized
-                        peer.output.writeByte(type)
-                        peer.output.writeInt(payload.size)
-                        peer.output.write(payload)
-                        peer.output.flush()
+                        PttPacketProtocol.write(peer.output, type, payload)
                     }
                 } catch (_: Exception) {
                     try { peer.socket.close() } catch (_: Exception) { }
@@ -305,10 +291,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         synchronized(clientWriteLock) {
             if (expectedSession != null && !sessionEpoch.isCurrent(expectedSession)) return
             val out = clientOutput ?: return
-            out.writeByte(type)
-            out.writeInt(payload.size)
-            out.write(payload)
-            out.flush()
+            PttPacketProtocol.write(out, type, payload)
         }
     }
 
