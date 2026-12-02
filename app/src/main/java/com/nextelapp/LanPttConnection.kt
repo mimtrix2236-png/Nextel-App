@@ -44,9 +44,15 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     @Volatile private var hosting = false
     private val sending = AtomicBoolean(false)
     @Volatile private var recorder: AudioRecord? = null
-    @Volatile private var receiveTrack: AudioTrack? = null
     private var sendThread: Thread? = null
     private val sessionEpoch = SessionEpoch()
+    private val playbackOutput = SerializedAudioOutput(
+        createOutput = { createReceiveTrack() },
+        writeOutput = { track, bytes, offset, length ->
+            track.write(bytes, offset, length, AudioTrack.WRITE_BLOCKING)
+        },
+        releaseOutput = { track -> releaseReceiveTrack(track) }
+    )
 
     /**
      * Cada sala o intento de conexión recibe un identificador nuevo.
@@ -305,12 +311,15 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         }
     }
 
-    private fun ensurePlayback() {
-        if (receiveTrack != null) return
+    private fun createReceiveTrack(): AudioTrack {
         val min = AudioTrack.getMinBufferSize(
             RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
-        receiveTrack = AudioTrack.Builder()
+        if (min <= 0) {
+            throw IllegalStateException("El dispositivo no admite reproducción PCM mono a 16 kHz")
+        }
+
+        val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -319,13 +328,33 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
             .setBufferSizeInBytes(maxOf(min, 8192))
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build().also { it.play() }
+            .build()
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+            throw IllegalStateException("No se pudo inicializar la salida de audio")
+        }
+
+        try {
+            track.play()
+        } catch (e: Exception) {
+            track.release()
+            throw e
+        }
+        return track
+    }
+
+    private fun releaseReceiveTrack(track: AudioTrack) {
+        try {
+            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
+        } catch (_: Exception) { }
+        try { track.release() } catch (_: Exception) { }
     }
 
     private fun playAudio(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
         try {
-            ensurePlayback()
-            receiveTrack?.write(bytes, 0, bytes.size)
+            playbackOutput.write(bytes)
         } catch (e: Exception) {
             Log.e("NextelLAN", "Error reproduciendo audio LAN", e)
         }
@@ -444,8 +473,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         server = null
         clientInput = null
         clientOutput = null
-        try { receiveTrack?.stop(); receiveTrack?.release() } catch (_: Exception) { }
-        receiveTrack = null
+        playbackOutput.reset()
         return token
     }
 
