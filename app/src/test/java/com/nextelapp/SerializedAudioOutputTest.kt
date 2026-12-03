@@ -112,4 +112,46 @@ class SerializedAudioOutputTest {
         assertEquals(2, creates.get())
         assertEquals(listOf(1), released)
     }
+
+    @Test
+    fun resetWaitsUntilAnActiveWriteHasFinishedBeforeReleasingOutput() {
+        val writeEntered = CountDownLatch(1)
+        val allowWriteToFinish = CountDownLatch(1)
+        val resetStarted = CountDownLatch(1)
+        val resetFinished = CountDownLatch(1)
+        val releases = AtomicInteger()
+        val output = SerializedAudioOutput(
+            createOutput = { Unit },
+            writeOutput = { _, _, _, length ->
+                writeEntered.countDown()
+                check(allowWriteToFinish.await(2, TimeUnit.SECONDS))
+                length
+            },
+            releaseOutput = { releases.incrementAndGet() }
+        )
+
+        val writer = Thread { output.write(byteArrayOf(1, 2)) }
+        val resetter = Thread {
+            resetStarted.countDown()
+            output.reset()
+            resetFinished.countDown()
+        }
+
+        writer.start()
+        try {
+            assertEquals(true, writeEntered.await(1, TimeUnit.SECONDS))
+            resetter.start()
+            assertEquals(true, resetStarted.await(1, TimeUnit.SECONDS))
+            assertEquals(false, resetFinished.await(50, TimeUnit.MILLISECONDS))
+            assertEquals(0, releases.get())
+        } finally {
+            allowWriteToFinish.countDown()
+            writer.join(1000)
+            if (resetter.state != Thread.State.NEW) resetter.join(1000)
+        }
+
+        assertEquals(true, resetFinished.count == 0L)
+        assertEquals(1, releases.get())
+    }
+
 }
