@@ -42,7 +42,7 @@ El logo/ícono oficial aprobado por el propietario debe conservarse exactamente 
 - El anfitrión escucha conexiones **TCP en el puerto 8988**. El router debe permitir tráfico entre clientes de la LAN; las redes de invitados con aislamiento de dispositivos (AP/client isolation) suelen impedir la conexión.
 - Ingresá en el cliente la dirección IPv4 local que muestra el anfitrión. Si el teléfono no obtiene una IP Wi-Fi, primero conectalo a la red.
 - No se necesita Internet ni abrir/reenviar el puerto 8988 hacia Internet. No se recomienda exponer este prototipo LAN a redes públicas.
-- El audio se envía como PCM mono a 16 kHz dentro de paquetes TCP. La calidad y latencia reales dependen de los dispositivos y de la red Wi-Fi.
+- El audio se captura como PCM mono a 16 kHz, 16 bits, en bloques de 20 ms (640 bytes) antes de enviarse por TCP. El tamaño de bloque reduce el tiempo de acumulación en cada lectura frente a bloques de 2048 bytes; no garantiza por sí solo una latencia extremo a extremo de 20 ms. La latencia real depende del búfer de AudioTrack, los dispositivos y la red Wi-Fi.
 - VPN, redes de invitados, aislamiento entre clientes o reglas del router pueden impedir que los teléfonos se vean aunque ambos muestren conexión Wi-Fi.
 
 ### Lista de comprobación manual (pendiente de ejecutar)
