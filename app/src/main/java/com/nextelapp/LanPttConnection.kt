@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LanPttConnection(private val onStatus: (String) -> Unit) {
     companion object {
         private const val PORT = 8988
-        private const val RATE = 16000
         private const val MAX_PARTICIPANTS = 16
     }
 
@@ -313,7 +312,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
 
     private fun createReceiveTrack(): AudioTrack {
         val min = AudioTrack.getMinBufferSize(
-            RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+            PttAudioFormat.SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
         if (min <= 0) {
             throw IllegalStateException("El dispositivo no admite reproducción PCM mono a 16 kHz")
@@ -323,7 +322,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
             .setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(PttAudioFormat.SAMPLE_RATE)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
             .setBufferSizeInBytes(maxOf(min, 8192))
@@ -366,12 +365,12 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         var createdRecorder: AudioRecord? = null
         return try {
             val min = AudioRecord.getMinBufferSize(
-                RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+                PttAudioFormat.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
             if (min <= 0) throw IllegalStateException("El dispositivo no admite captura PCM mono a 16 kHz")
 
             val audio = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION, PttAudioFormat.SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                 maxOf(min * 2, 8192)
             )
@@ -385,7 +384,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
             recorder = audio
             audio.startRecording()
             sendThread = Thread {
-                val bytes = ByteArray(2048)
+                val bytes = ByteArray(PttAudioFormat.FRAME_BYTES)
                 try {
                     while (sending.get() && sessionEpoch.isCurrent(sessionToken) && isConnected()) {
                         val count = audio.read(bytes, 0, bytes.size)
