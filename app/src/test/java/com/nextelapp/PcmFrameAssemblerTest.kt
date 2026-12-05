@@ -1,0 +1,56 @@
+package com.nextelapp
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class PcmFrameAssemblerTest {
+    @Test
+    fun joinsSeveralPartialReadsIntoOneExactFrame() {
+        val assembler = PcmFrameAssembler(6)
+        val frames = mutableListOf<ByteArray>()
+
+        assembler.append(byteArrayOf(1, 2), 2, frames::add)
+        assertEquals(2, assembler.pendingBytes())
+        assembler.append(byteArrayOf(3, 4, 5, 6, 7), 5, frames::add)
+
+        assertEquals(1, frames.size)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6), frames.single())
+        assertEquals(1, assembler.pendingBytes())
+    }
+
+    @Test
+    fun emitsMultipleFramesFromOneReadWithoutChangingOrder() {
+        val assembler = PcmFrameAssembler(3)
+        val frames = mutableListOf<ByteArray>()
+
+        assembler.append(byteArrayOf(1, 2, 3, 4, 5, 6, 7), 7, frames::add)
+
+        assertEquals(2, frames.size)
+        assertArrayEquals(byteArrayOf(1, 2, 3), frames[0])
+        assertArrayEquals(byteArrayOf(4, 5, 6), frames[1])
+        assertEquals(1, assembler.pendingBytes())
+    }
+
+    @Test
+    fun resetDiscardsOnlyTheIncompleteTail() {
+        val assembler = PcmFrameAssembler(4)
+        val frames = mutableListOf<ByteArray>()
+        assembler.append(byteArrayOf(1, 2, 3), 3, frames::add)
+
+        assembler.reset()
+        assembler.append(byteArrayOf(8, 9, 10, 11), 4, frames::add)
+
+        assertEquals(0, assembler.pendingBytes())
+        assertArrayEquals(byteArrayOf(8, 9, 10, 11), frames.single())
+    }
+
+    @Test
+    fun rejectsInvalidReadLength() {
+        val assembler = PcmFrameAssembler(4)
+        assertThrows(IllegalArgumentException::class.java) {
+            assembler.append(byteArrayOf(1, 2), 3) { }
+        }
+    }
+}
