@@ -385,17 +385,21 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
             audio.startRecording()
             sendThread = Thread {
                 val bytes = ByteArray(PttAudioFormat.FRAME_BYTES)
+                val assembler = PcmFrameAssembler(PttAudioFormat.FRAME_BYTES)
                 try {
                     while (sending.get() && sessionEpoch.isCurrent(sessionToken) && isConnected()) {
                         val count = audio.read(bytes, 0, bytes.size)
                         when {
                             count > 0 -> {
                                 if (!sending.get() || !sessionEpoch.isCurrent(sessionToken)) break
-                                val packet = bytes.copyOf(count)
-                                if (hosting) {
-                                    broadcast(PttPacketProtocol.TYPE_AUDIO, packet, expectedSession = sessionToken)
-                                } else {
-                                    sendClientPacket(PttPacketProtocol.TYPE_AUDIO, packet, sessionToken)
+                                assembler.append(bytes, count) { packet ->
+                                    if (sending.get() && sessionEpoch.isCurrent(sessionToken)) {
+                                        if (hosting) {
+                                            broadcast(PttPacketProtocol.TYPE_AUDIO, packet, expectedSession = sessionToken)
+                                        } else {
+                                            sendClientPacket(PttPacketProtocol.TYPE_AUDIO, packet, sessionToken)
+                                        }
+                                    }
                                 }
                             }
                             count == 0 -> Unit
