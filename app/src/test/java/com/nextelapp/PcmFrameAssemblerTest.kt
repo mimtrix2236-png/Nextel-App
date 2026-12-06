@@ -53,4 +53,27 @@ class PcmFrameAssemblerTest {
             assembler.append(byteArrayOf(1, 2), 3) { }
         }
     }
+
+    @Test
+    fun preservesEveryByteAcrossIrregularMicrophoneReadBoundaries() {
+        val frameBytes = PttAudioFormat.FRAME_BYTES
+        val source = ByteArray(frameBytes * 7 + 123) { (it % 251).toByte() }
+        val assembler = PcmFrameAssembler(frameBytes)
+        val frames = mutableListOf<ByteArray>()
+        val readSizes = intArrayOf(1, 7, 319, 2, 641, 13, 127, 5, 997)
+
+        var offset = 0
+        var readIndex = 0
+        while (offset < source.size) {
+            val count = minOf(readSizes[readIndex % readSizes.size], source.size - offset)
+            assembler.append(source.copyOfRange(offset, offset + count), count, frames::add)
+            offset += count
+            readIndex++
+        }
+
+        assertEquals(7, frames.size)
+        val rebuilt = frames.flatMap { it.toList() }.toByteArray()
+        assertArrayEquals(source.copyOfRange(0, frameBytes * 7), rebuilt)
+        assertEquals(123, assembler.pendingBytes())
+    }
 }
