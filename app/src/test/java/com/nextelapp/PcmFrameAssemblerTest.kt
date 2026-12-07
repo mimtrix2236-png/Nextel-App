@@ -76,4 +76,18 @@ class PcmFrameAssemblerTest {
         assertArrayEquals(source.copyOfRange(0, frameBytes * 7), rebuilt)
         assertEquals(123, assembler.pendingBytes())
     }
+
+    @Test
+    fun emittedFramesDoNotShareTheReusableInternalBuffer() {
+        val assembler = PcmFrameAssembler(2)
+        val frames = mutableListOf<ByteArray>()
+
+        assembler.append(byteArrayOf(1, 2), 2, frames::add)
+        assembler.append(byteArrayOf(3, 4), 2, frames::add)
+
+        assertEquals(2, frames.size)
+        assertArrayEquals(byteArrayOf(1, 2), frames[0])
+        assertArrayEquals(byteArrayOf(3, 4), frames[1])
+        assertNotSame(frames[0], frames[1])
+    }
 }
