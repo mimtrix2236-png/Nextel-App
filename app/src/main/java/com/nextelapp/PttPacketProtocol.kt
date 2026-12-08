@@ -8,6 +8,7 @@ import java.io.IOException
  * Formato binario compartido por todos los participantes LAN:
  * 1 byte de tipo, 4 bytes de longitud y el payload PCM/texto.
  *
+ * Los paquetes de voz siempre contienen exactamente un frame PCM de 20 ms.
  * Se mantiene independiente de Android para poder probar el encuadre TCP en JVM.
  */
 internal object PttPacketProtocol {
@@ -24,6 +25,12 @@ internal object PttPacketProtocol {
         if (length < 0 || length > MAX_PACKET_BYTES) {
             throw IOException("Tamaño de paquete LAN inválido: $length")
         }
+        if (type != TYPE_AUDIO && type != TYPE_TEXT) {
+            throw IOException("Tipo de paquete LAN desconocido: $type")
+        }
+        if (type == TYPE_AUDIO && length != PttAudioFormat.FRAME_BYTES) {
+            throw IOException("Frame PCM LAN inválido: $length bytes")
+        }
 
         val payload = ByteArray(length)
         input.readFully(payload)
@@ -32,11 +39,14 @@ internal object PttPacketProtocol {
 
     @Throws(IOException::class)
     fun write(output: DataOutputStream, type: Int, payload: ByteArray) {
-        require(type == TYPE_AUDIO || type == TYPE_TEXT) {
-            "Tipo de paquete LAN desconocido: $type"
+        if (type != TYPE_AUDIO && type != TYPE_TEXT) {
+            throw IOException("Tipo de paquete LAN desconocido: $type")
         }
-        require(payload.size <= MAX_PACKET_BYTES) {
-            "Paquete LAN demasiado grande: ${payload.size}"
+        if (payload.size > MAX_PACKET_BYTES) {
+            throw IOException("Paquete LAN demasiado grande: ${payload.size}")
+        }
+        if (type == TYPE_AUDIO && payload.size != PttAudioFormat.FRAME_BYTES) {
+            throw IOException("Frame PCM LAN inválido: ${payload.size} bytes")
         }
 
         output.writeByte(type)
