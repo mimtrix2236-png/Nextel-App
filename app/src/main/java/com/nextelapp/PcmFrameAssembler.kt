@@ -27,8 +27,11 @@ internal class PcmFrameAssembler(
             sourceOffset += copied
 
             if (bufferedBytes == frameBytes) {
-                onFrame(frame.copyOf())
+                // Consumir el frame antes del callback: si la escritura TCP falla,
+                // el ensamblador no queda bloqueado con un búfer aparentemente lleno.
+                val completedFrame = frame.copyOf()
                 bufferedBytes = 0
+                onFrame(completedFrame)
             }
         }
     }
