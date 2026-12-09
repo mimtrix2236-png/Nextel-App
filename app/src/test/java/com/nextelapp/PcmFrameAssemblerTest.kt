@@ -91,4 +91,23 @@ class PcmFrameAssemblerTest {
         assertArrayEquals(byteArrayOf(3, 4), frames[1])
         assertNotSame(frames[0], frames[1])
     }
+
+    @Test
+    fun callbackFailureDoesNotLeaveAssemblerStuckAtAFullFrame() {
+        val assembler = PcmFrameAssembler(2)
+
+        assertThrows(IllegalStateException::class.java) {
+            assembler.append(byteArrayOf(1, 2), 2) {
+                throw IllegalStateException("falló el envío del frame")
+            }
+        }
+        assertEquals(0, assembler.pendingBytes())
+
+        val recoveredFrames = mutableListOf<ByteArray>()
+        assembler.append(byteArrayOf(3, 4), 2, recoveredFrames::add)
+
+        assertEquals(1, recoveredFrames.size)
+        assertArrayEquals(byteArrayOf(3, 4), recoveredFrames.single())
+        assertEquals(0, assembler.pendingBytes())
+    }
 }
