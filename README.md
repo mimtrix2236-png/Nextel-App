@@ -17,6 +17,8 @@ Aplicación Android Push-to-Talk (PTT), inspirada en el uso de radios: mantener 
 
 La conexión LAN y el flujo básico de captura/envío y reproducción de audio están implementados en el código. La compilación automática ejecuta pruebas unitarias y ensambla la variante debug; eso no sustituye una prueba de audio entre dos teléfonos reales.
 
+En el anfitrión, cada participante remoto tiene una cola de salida PCM acotada a 25 frames (aprox. 500 ms) y un escritor TCP propio. Si un cliente no puede recibir al ritmo de captura, se descarta el frame más antiguo de su cola para priorizar voz reciente y evitar que ese cliente bloquee el envío a los demás. Esta política reduce el retraso acumulado, pero puede producir cortes audibles bajo congestión; la cola no sustituye una prueba en Wi-Fi real.
+
 La salida de audio recibida usa una única instancia de AudioTrack. La creación, las escrituras y el cierre se serializan para impedir escrituras concurrentes o liberar el reproductor mientras otro hilo lo está usando. Si Android informa una escritura parcial, se completa el resto del frame; si devuelve un error, esa salida se libera y puede recrearse con el siguiente paquete. Esto ordena las escrituras, pero todavía no mezcla voces simultáneas: una mezcla multipista requiere frames con marcas temporales y un mezclador dedicado.
 
 
