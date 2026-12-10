@@ -508,7 +508,11 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         stopTalking()
         try { socket?.close() } catch (_: Exception) { }
         try { server?.close() } catch (_: Exception) { }
-        peers.forEach { try { it.socket.close() } catch (_: Exception) { } }
+        peers.forEach {
+            it.audioQueue.close()
+            it.writerThread?.interrupt()
+            try { it.socket.close() } catch (_: Exception) { }
+        }
         peers.clear()
         socket = null
         server = null
