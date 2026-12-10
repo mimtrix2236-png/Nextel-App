@@ -31,6 +31,8 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
         val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
         val writeLock = Any()
+        val audioQueue = BoundedAudioFrameQueue(capacity = 25)
+        @Volatile var writerThread: Thread? = null
     }
 
     @Volatile private var socket: Socket? = null
@@ -110,6 +112,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                     }
 
                     updateHostStatus(token)
+                    startPeerWriter(peer, token)
                     Thread { handlePeer(peer, token) }.also {
                         it.name = "NextelPeer-${accepted.inetAddress.hostAddress}"
                         it.start()
@@ -242,6 +245,8 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
             // El cierre de socket es la señal normal de salida de un participante.
         } finally {
             val removed = peers.remove(peer)
+            peer.audioQueue.close()
+            peer.writerThread?.interrupt()
             try { peer.socket.close() } catch (_: Exception) { }
             if (removed && isCurrentHost(token)) {
                 if (peers.isEmpty()) stopTalking()
@@ -271,6 +276,33 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         }
     }
 
+    /** Un escritor independiente evita que un cliente TCP lento frene el relay de otros. */
+    private fun startPeerWriter(peer: Peer, token: Long) {
+        Thread {
+            try {
+                while (isCurrentHost(token) && !peer.socket.isClosed && !peer.audioQueue.isClosed()) {
+                    val frame = peer.audioQueue.take()
+                    synchronized(peer.writeLock) {
+                        if (isCurrentHost(token) && !peer.socket.isClosed) {
+                            PttPacketProtocol.write(peer.output, PttPacketProtocol.TYPE_AUDIO, frame)
+                        }
+                    }
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: Exception) {
+                if (isCurrentHost(token)) {
+                    Log.w("NextelLAN", "Se cerró la salida de audio de un participante", e)
+                }
+                try { peer.socket.close() } catch (_: Exception) { }
+            }
+        }.also {
+            it.name = "NextelPeerAudioWriter"
+            peer.writerThread = it
+            it.start()
+        }
+    }
+
     private fun broadcast(
         type: Int,
         payload: ByteArray,
@@ -280,6 +312,12 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         if (expectedSession != null && !sessionEpoch.isCurrent(expectedSession)) return
         peers.forEach { peer ->
             if (peer !== except && (expectedSession == null || sessionEpoch.isCurrent(expectedSession))) {
+                if (type == PttPacketProtocol.TYPE_AUDIO) {
+                    if (!peer.audioQueue.offer(payload)) {
+                        try { peer.socket.close() } catch (_: Exception) { }
+                    }
+                    return@forEach
+                }
                 try {
                     synchronized(peer.writeLock) {
                         if (expectedSession != null && !sessionEpoch.isCurrent(expectedSession)) return@synchronized
