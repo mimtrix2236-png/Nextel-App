@@ -33,8 +33,19 @@ internal class BoundedAudioFrameQueue(
         return !closed.get() && queue.offer(copy)
     }
 
+    /**
+     * Devuelve null al cerrar la cola. El sondeo acotado evita dejar un
+     * escritor bloqueado indefinidamente si close() ocurre justo antes
+     * de que el hilo entre en la espera.
+     */
     @Throws(InterruptedException::class)
-    fun take(): ByteArray = queue.take()
+    fun take(): ByteArray? {
+        while (true) {
+            val frame = queue.poll(100, TimeUnit.MILLISECONDS)
+            if (frame != null) return frame
+            if (closed.get()) return null
+        }
+    }
 
     fun close() {
         if (closed.compareAndSet(false, true)) queue.clear()
