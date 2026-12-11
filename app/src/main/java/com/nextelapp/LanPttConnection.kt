@@ -281,7 +281,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         Thread {
             try {
                 while (isCurrentHost(token) && !peer.socket.isClosed && !peer.audioQueue.isClosed()) {
-                    val frame = peer.audioQueue.take()
+                    val frame = peer.audioQueue.take() ?: break
                     synchronized(peer.writeLock) {
                         if (isCurrentHost(token) && !peer.socket.isClosed) {
                             PttPacketProtocol.write(peer.output, PttPacketProtocol.TYPE_AUDIO, frame)
