@@ -3,8 +3,10 @@ package com.nextelapp
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicReference
 
 class BoundedAudioFrameQueueTest {
     @Test
@@ -16,8 +18,8 @@ class BoundedAudioFrameQueueTest {
 
         assertEquals(2, queue.size())
         assertEquals(1L, queue.droppedFrames())
-        assertArrayEquals(byteArrayOf(2, 2), queue.take())
-        assertArrayEquals(byteArrayOf(3, 3), queue.take())
+        assertArrayEquals(byteArrayOf(2, 2), requireNotNull(queue.take()))
+        assertArrayEquals(byteArrayOf(3, 3), requireNotNull(queue.take()))
     }
 
     @Test
@@ -27,7 +29,7 @@ class BoundedAudioFrameQueueTest {
         queue.offer(source)
         source[0] = 9
 
-        assertArrayEquals(byteArrayOf(4, 5), queue.take())
+        assertArrayEquals(byteArrayOf(4, 5), requireNotNull(queue.take()))
     }
 
     @Test
@@ -38,6 +40,21 @@ class BoundedAudioFrameQueueTest {
         assertTrue(queue.isClosed())
         assertFalse(queue.offer(byteArrayOf(1, 2)))
         assertEquals(0, queue.size())
+        assertNull(queue.take())
+    }
+
+    @Test
+    fun closeReleasesAWriterWaitingForAudio() {
+        val queue = BoundedAudioFrameQueue(capacity = 1, frameBytes = 2)
+        val result = AtomicReference<ByteArray?>()
+        val writer = Thread { result.set(queue.take()) }
+
+        writer.start()
+        queue.close()
+        writer.join(1000)
+
+        assertFalse("El escritor quedó bloqueado después de close()", writer.isAlive)
+        assertNull(result.get())
     }
 
     @Test(expected = IllegalArgumentException::class)
