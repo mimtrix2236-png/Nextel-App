@@ -22,15 +22,20 @@ internal class BoundedAudioFrameQueue(
     private val queue = ArrayBlockingQueue<ByteArray>(capacity)
     private val closed = AtomicBoolean(false)
     private val dropped = AtomicLong(0)
+    // Serializa offer() con close(): ningún frame puede insertarse después
+    // de que close() haya vaciado definitivamente la cola.
+    private val lifecycleLock = Any()
 
     fun offer(frame: ByteArray): Boolean {
         require(frame.size == frameBytes) { "El frame debe contener $frameBytes bytes" }
-        if (closed.get()) return false
-        val copy = frame.copyOf()
-        if (queue.offer(copy)) return true
-        queue.poll()
-        dropped.incrementAndGet()
-        return !closed.get() && queue.offer(copy)
+        synchronized(lifecycleLock) {
+            if (closed.get()) return false
+            val copy = frame.copyOf()
+            if (queue.offer(copy)) return true
+            queue.poll()
+            dropped.incrementAndGet()
+            return queue.offer(copy)
+        }
     }
 
     /**
@@ -48,7 +53,9 @@ internal class BoundedAudioFrameQueue(
     }
 
     fun close() {
-        if (closed.compareAndSet(false, true)) queue.clear()
+        synchronized(lifecycleLock) {
+            if (closed.compareAndSet(false, true)) queue.clear()
+        }
     }
 
     fun isClosed(): Boolean = closed.get()
