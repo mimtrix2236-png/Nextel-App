@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 
 class BoundedAudioFrameQueueTest {
@@ -55,6 +56,35 @@ class BoundedAudioFrameQueueTest {
 
         assertFalse("El escritor quedó bloqueado después de close()", writer.isAlive)
         assertNull(result.get())
+    }
+
+    @Test
+    fun closeCannotLeaveAFrameEnqueuedByAConcurrentOffer() {
+        repeat(100) {
+            val queue = BoundedAudioFrameQueue(capacity = 1, frameBytes = 2)
+            val start = CountDownLatch(1)
+            val offerer = Thread {
+                start.await()
+                queue.offer(byteArrayOf(7, 8))
+            }
+            val closer = Thread {
+                start.await()
+                queue.close()
+            }
+
+            offerer.start()
+            closer.start()
+            start.countDown()
+            offerer.join(1000)
+            closer.join(1000)
+
+            assertFalse("offer() no terminó", offerer.isAlive)
+            assertFalse("close() no terminó", closer.isAlive)
+            assertTrue(queue.isClosed())
+            assertEquals("La cola no debe retener audio después del cierre", 0, queue.size())
+            assertFalse(queue.offer(byteArrayOf(9, 10)))
+            assertNull(queue.take())
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)
