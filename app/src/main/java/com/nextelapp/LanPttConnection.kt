@@ -55,6 +55,11 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         releaseOutput = { track -> releaseReceiveTrack(track) }
     )
 
+    // La lectura TCP solo encola frames; AudioTrack escribe en su propio hilo.
+    private val playbackDispatcher = PcmPlaybackDispatcher(
+        writeFrame = { frame -> playbackOutput.write(frame) }
+    )
+
     /**
      * Cada sala o intento de conexión recibe un identificador nuevo.
      * Los hilos de una sesión anterior no pueden cambiar el estado de la actual.
@@ -391,9 +396,11 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     private fun playAudio(bytes: ByteArray) {
         if (bytes.isEmpty()) return
         try {
-            playbackOutput.write(bytes)
+            if (!playbackDispatcher.offer(bytes)) {
+                Log.w("NextelLAN", "No se pudo encolar un frame de reproducción")
+            }
         } catch (e: Exception) {
-            Log.e("NextelLAN", "Error reproduciendo audio LAN", e)
+            Log.e("NextelLAN", "Error encolando audio LAN", e)
         }
     }
 
@@ -518,11 +525,13 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         server = null
         clientInput = null
         clientOutput = null
+        playbackDispatcher.clear()
         playbackOutput.reset()
         return token
     }
 
     @Synchronized fun close() {
         resetSessionLocked()
+        playbackDispatcher.close()
     }
 }
