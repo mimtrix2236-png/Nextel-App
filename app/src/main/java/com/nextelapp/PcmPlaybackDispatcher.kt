@@ -18,6 +18,7 @@ internal class PcmPlaybackDispatcher(
     private val closed = AtomicBoolean(false)
     private val generation = AtomicLong(0)
     private val startLock = Any()
+    private val lifecycleLock = Any()
     @Volatile private var worker: Thread? = null
 
     init {
@@ -27,11 +28,13 @@ internal class PcmPlaybackDispatcher(
 
     fun offer(frame: ByteArray): Boolean {
         require(frame.size == frameBytes) { "El frame debe contener $frameBytes bytes" }
-        if (closed.get()) return false
-        val copy = frame.copyOf()
-        if (!queue.offer(copy)) {
-            queue.poll()
-            if (!queue.offer(copy)) return false
+        synchronized(lifecycleLock) {
+            if (closed.get()) return false
+            val copy = frame.copyOf()
+            if (!queue.offer(copy)) {
+                queue.poll()
+                if (!queue.offer(copy)) return false
+            }
         }
         startWorker()
         return true
@@ -67,15 +70,19 @@ internal class PcmPlaybackDispatcher(
 
     /** Descarta audio de la sesión anterior sin detener el despachador reutilizable. */
     fun clear() {
-        generation.incrementAndGet()
-        queue.clear()
+        synchronized(lifecycleLock) {
+            generation.incrementAndGet()
+            queue.clear()
+        }
     }
 
     fun close() {
-        if (closed.compareAndSet(false, true)) {
-            generation.incrementAndGet()
-            queue.clear()
-            worker?.interrupt()
+        synchronized(lifecycleLock) {
+            if (closed.compareAndSet(false, true)) {
+                generation.incrementAndGet()
+                queue.clear()
+                worker?.interrupt()
+            }
         }
     }
 
