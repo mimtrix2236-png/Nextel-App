@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.Collections
 
 class PcmPlaybackDispatcherTest {
     @Test
@@ -58,5 +59,39 @@ class PcmPlaybackDispatcherTest {
         assertEquals(0, dispatcher.queuedFrames())
         dispatcher.close()
         assertFalse(dispatcher.offer(byteArrayOf(3, 4)))
+    }
+
+    @Test
+    fun clearAllowsOnlyFramesFromTheNewGenerationAfterAnActiveWrite() {
+        val firstWriteEntered = CountDownLatch(1)
+        val releaseFirstWrite = CountDownLatch(1)
+        val secondWriteEntered = CountDownLatch(1)
+        val written = Collections.synchronizedList(mutableListOf<ByteArray>())
+        val dispatcher = PcmPlaybackDispatcher(capacity = 3, frameBytes = 2) { frame ->
+            written.add(frame.copyOf())
+            if (frame[0] == 1.toByte()) {
+                firstWriteEntered.countDown()
+                releaseFirstWrite.await(2, TimeUnit.SECONDS)
+            } else {
+                secondWriteEntered.countDown()
+            }
+        }
+        try {
+            assertTrue(dispatcher.offer(byteArrayOf(1, 1)))
+            assertTrue(firstWriteEntered.await(1, TimeUnit.SECONDS))
+            assertTrue(dispatcher.offer(byteArrayOf(2, 2)))
+            dispatcher.clear()
+            assertTrue(dispatcher.offer(byteArrayOf(3, 3)))
+            releaseFirstWrite.countDown()
+            assertTrue(secondWriteEntered.await(1, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+            while (written.size < 2 && System.nanoTime() < deadline) Thread.yield()
+            assertEquals(2, written.size)
+            assertEquals(1.toByte(), written[0][0])
+            assertEquals(3.toByte(), written[1][0])
+        } finally {
+            releaseFirstWrite.countDown()
+            dispatcher.close()
+        }
     }
 }
