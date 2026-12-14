@@ -14,7 +14,9 @@ internal class PcmPlaybackDispatcher(
     private val frameBytes: Int = PttAudioFormat.FRAME_BYTES,
     private val writeFrame: (ByteArray) -> Unit
 ) {
-    private val queue = ArrayBlockingQueue<ByteArray>(capacity)
+    private data class QueuedFrame(val generation: Long, val bytes: ByteArray)
+
+    private val queue = ArrayBlockingQueue<QueuedFrame>(capacity)
     private val closed = AtomicBoolean(false)
     private val generation = AtomicLong(0)
     private val startLock = Any()
@@ -30,10 +32,10 @@ internal class PcmPlaybackDispatcher(
         require(frame.size == frameBytes) { "El frame debe contener $frameBytes bytes" }
         synchronized(lifecycleLock) {
             if (closed.get()) return false
-            val copy = frame.copyOf()
-            if (!queue.offer(copy)) {
+            val queued = QueuedFrame(generation.get(), frame.copyOf())
+            if (!queue.offer(queued)) {
                 queue.poll()
-                if (!queue.offer(copy)) return false
+                if (!queue.offer(queued)) return false
             }
         }
         startWorker()
@@ -46,11 +48,12 @@ internal class PcmPlaybackDispatcher(
             Thread {
                 while (!closed.get()) {
                     try {
-                        val observedGeneration = generation.get()
-                        val frame = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                        if (observedGeneration == generation.get() && !closed.get()) {
+                        val queued = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                        // La generación viaja con el frame: clear() también invalida
+                        // un elemento que el worker ya haya retirado de la cola.
+                        if (queued.generation == generation.get() && !closed.get()) {
                             try {
-                                writeFrame(frame)
+                                writeFrame(queued.bytes)
                             } catch (_: Exception) {
                                 // Un frame fallido no debe detener la recepción TCP posterior.
                             }
