@@ -95,4 +95,27 @@ class PcmPlaybackDispatcherTest {
             dispatcher.close()
         }
     }
+
+    @Test
+    fun countsPlaybackWriteFailuresWithoutStoppingTheWorker() {
+        val failedWrite = CountDownLatch(1)
+        val successfulWrite = CountDownLatch(1)
+        val dispatcher = PcmPlaybackDispatcher(capacity = 2, frameBytes = 2) { frame ->
+            if (frame[0] == 1.toByte()) {
+                failedWrite.countDown()
+                throw IllegalStateException("fallo simulado de salida")
+            }
+            successfulWrite.countDown()
+        }
+        try {
+            assertTrue(dispatcher.offer(byteArrayOf(1, 1)))
+            assertTrue(failedWrite.await(1, TimeUnit.SECONDS))
+            assertTrue(dispatcher.offer(byteArrayOf(2, 2)))
+            assertTrue(successfulWrite.await(1, TimeUnit.SECONDS))
+            assertEquals(1L, dispatcher.failedWrites())
+        } finally {
+            dispatcher.close()
+        }
+    }
+
 }
