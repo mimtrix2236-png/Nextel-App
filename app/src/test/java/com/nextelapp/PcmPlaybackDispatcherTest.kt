@@ -45,6 +45,7 @@ class PcmPlaybackDispatcherTest {
             dispatcher.offer(byteArrayOf(3, 3))
             dispatcher.offer(byteArrayOf(4, 4))
             assertEquals(2, dispatcher.queuedFrames())
+            assertEquals(1L, dispatcher.droppedFrames())
         } finally {
             releasePlayback.countDown()
             dispatcher.close()
