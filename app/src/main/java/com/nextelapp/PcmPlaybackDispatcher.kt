@@ -19,6 +19,8 @@ internal class PcmPlaybackDispatcher(
     private val queue = ArrayBlockingQueue<QueuedFrame>(capacity)
     private val closed = AtomicBoolean(false)
     private val generation = AtomicLong(0)
+    private val droppedFrames = AtomicLong(0)
+    private val failedWrites = AtomicLong(0)
     private val startLock = Any()
     private val lifecycleLock = Any()
     @Volatile private var worker: Thread? = null
@@ -34,7 +36,7 @@ internal class PcmPlaybackDispatcher(
             if (closed.get()) return false
             val queued = QueuedFrame(generation.get(), frame.copyOf())
             if (!queue.offer(queued)) {
-                queue.poll()
+                if (queue.poll() != null) droppedFrames.incrementAndGet()
                 if (!queue.offer(queued)) return false
             }
         }
@@ -55,6 +57,7 @@ internal class PcmPlaybackDispatcher(
                             try {
                                 writeFrame(queued.bytes)
                             } catch (_: Exception) {
+                                failedWrites.incrementAndGet()
                                 // Un frame fallido no debe detener la recepción TCP posterior.
                             }
                         }
@@ -90,4 +93,10 @@ internal class PcmPlaybackDispatcher(
     }
 
     fun queuedFrames(): Int = queue.size
+
+    /** Cantidad acumulada de frames descartados por saturación de la cola. */
+    fun droppedFrames(): Long = droppedFrames.get()
+
+    /** Cantidad acumulada de escrituras de AudioTrack (o backend) que fallaron. */
+    fun failedWrites(): Long = failedWrites.get()
 }
