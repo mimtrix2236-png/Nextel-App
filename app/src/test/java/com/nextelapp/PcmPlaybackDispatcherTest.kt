@@ -1,5 +1,6 @@
 package com.nextelapp
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -114,6 +115,38 @@ class PcmPlaybackDispatcherTest {
             assertTrue(successfulWrite.await(1, TimeUnit.SECONDS))
             assertEquals(1L, dispatcher.failedWrites())
         } finally {
+            dispatcher.close()
+        }
+    }
+
+    @Test
+    fun offerCopiesFrameSoCallerMutationCannotChangeQueuedAudio() {
+        val firstWriteEntered = CountDownLatch(1)
+        val releaseFirstWrite = CountDownLatch(1)
+        val secondWriteEntered = CountDownLatch(1)
+        val written = Collections.synchronizedList(mutableListOf<ByteArray>())
+        val dispatcher = PcmPlaybackDispatcher(capacity = 2, frameBytes = 2) { frame ->
+            written.add(frame.copyOf())
+            if (frame[0] == 1.toByte()) {
+                firstWriteEntered.countDown()
+                releaseFirstWrite.await(2, TimeUnit.SECONDS)
+            } else {
+                secondWriteEntered.countDown()
+            }
+        }
+        try {
+            assertTrue(dispatcher.offer(byteArrayOf(1, 1)))
+            assertTrue(firstWriteEntered.await(1, TimeUnit.SECONDS))
+            val callerBuffer = byteArrayOf(7, 8)
+            assertTrue(dispatcher.offer(callerBuffer))
+            callerBuffer[0] = 99
+            callerBuffer[1] = 99
+            releaseFirstWrite.countDown()
+            assertTrue(secondWriteEntered.await(1, TimeUnit.SECONDS))
+            assertEquals(2, written.size)
+            assertArrayEquals(byteArrayOf(7, 8), written[1])
+        } finally {
+            releaseFirstWrite.countDown()
             dispatcher.close()
         }
     }
