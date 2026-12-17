@@ -105,6 +105,26 @@ class PttPacketProtocolTest {
         }
     }
 
+    @Test
+    fun readsFramesCorrectlyWhenTcpInputArrivesInSmallFragments() {
+        val payload = ByteArray(PttAudioFormat.FRAME_BYTES) { (it * 7).toByte() }
+        val encoded = ByteArrayOutputStream()
+        DataOutputStream(encoded).use {
+            PttPacketProtocol.write(it, PttPacketProtocol.TYPE_AUDIO, payload)
+        }
+
+        val fragmented = object : java.io.FilterInputStream(ByteArrayInputStream(encoded.toByteArray())) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                super.read(buffer, offset, minOf(length, 3))
+        }
+
+        DataInputStream(fragmented).use { input ->
+            val packet = PttPacketProtocol.read(input)
+            assertEquals(PttPacketProtocol.TYPE_AUDIO, packet.type)
+            assertArrayEquals(payload, packet.payload)
+        }
+    }
+
     private fun assertInvalidLength(length: Int) {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use {
