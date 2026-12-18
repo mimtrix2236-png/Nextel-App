@@ -440,6 +440,9 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     @Synchronized fun startTalking(): Boolean {
         if (!isConnected() || !sending.compareAndSet(false, true)) return false
         val sessionToken = sessionEpoch.current()
+        // Capturar la cola de esta sesión: un hilo antiguo nunca debe encolar
+        // audio en la cola recién creada por una reconexión.
+        val transmitQueue = clientAudioQueue
         var createdRecorder: AudioRecord? = null
         return try {
             val min = AudioRecord.getMinBufferSize(
@@ -475,7 +478,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                                         if (hosting) {
                                             broadcast(PttPacketProtocol.TYPE_AUDIO, packet, expectedSession = sessionToken)
                                         } else {
-                                            if (!clientAudioQueue.offer(packet)) {
+                                            if (!transmitQueue.offer(packet)) {
                                                 Log.w("NextelLAN", "Se descartó un frame: cola de transmisión cerrada")
                                             }
                                         }
