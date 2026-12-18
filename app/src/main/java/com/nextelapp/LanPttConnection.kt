@@ -40,6 +40,8 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     @Volatile private var clientInput: DataInputStream? = null
     @Volatile private var clientOutput: DataOutputStream? = null
     private val clientWriteLock = Any()
+    @Volatile private var clientAudioQueue = BoundedAudioFrameQueue(capacity = 25)
+    @Volatile private var clientAudioWriter: Thread? = null
     private val peers = CopyOnWriteArrayList<Peer>()
     private val connected = AtomicBoolean(false)
     @Volatile private var hosting = false
@@ -198,6 +200,7 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                 }
                 if (!activated) return@Thread
 
+                startClientAudioWriter(token)
                 onStatus("Conectado a la sala · audio PTT listo")
                 receiveClientPackets(input, token)
             } catch (e: Exception) {
@@ -219,6 +222,9 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                 false
             } else {
                 connected.set(false)
+                clientAudioQueue.close()
+                clientAudioWriter?.interrupt()
+                clientAudioWriter = null
                 socket = null
                 clientInput = null
                 clientOutput = null
@@ -257,6 +263,33 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                 if (peers.isEmpty()) stopTalking()
                 updateHostStatus(token)
             }
+        }
+    }
+
+    /** La captura solo encola; este hilo independiente realiza las escrituras TCP del cliente. */
+    private fun startClientAudioWriter(token: Long) {
+        val queue = clientAudioQueue
+        Thread {
+            try {
+                while (sessionEpoch.isCurrent(token) && connected.get() && !queue.isClosed()) {
+                    val frame = queue.take() ?: break
+                    if (sessionEpoch.isCurrent(token) && connected.get()) {
+                        sendClientPacket(PttPacketProtocol.TYPE_AUDIO, frame, token)
+                    }
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: Exception) {
+                if (sessionEpoch.isCurrent(token) && connected.get()) {
+                    Log.e("NextelLAN", "Error escribiendo audio del cliente", e)
+                    onStatus("Se interrumpió el envío de audio")
+                    try { socket?.close() } catch (_: Exception) { }
+                }
+            }
+        }.also {
+            it.name = "NextelClientAudioWriter"
+            clientAudioWriter = it
+            it.start()
         }
     }
 
@@ -442,7 +475,9 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                                         if (hosting) {
                                             broadcast(PttPacketProtocol.TYPE_AUDIO, packet, expectedSession = sessionToken)
                                         } else {
-                                            sendClientPacket(PttPacketProtocol.TYPE_AUDIO, packet, sessionToken)
+                                            if (!clientAudioQueue.offer(packet)) {
+                                                Log.w("NextelLAN", "Se descartó un frame: cola de transmisión cerrada")
+                                            }
                                         }
                                     }
                                 }
@@ -521,6 +556,10 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
             try { it.socket.close() } catch (_: Exception) { }
         }
         peers.clear()
+        clientAudioQueue.close()
+        clientAudioWriter?.interrupt()
+        clientAudioWriter = null
+        clientAudioQueue = BoundedAudioFrameQueue(capacity = 25)
         socket = null
         server = null
         clientInput = null
