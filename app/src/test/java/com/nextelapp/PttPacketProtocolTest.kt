@@ -55,6 +55,18 @@ class PttPacketProtocolTest {
     }
 
     @Test
+    fun rejectsAudioFrameLongerThanTwentyMillisecondsOnWrite() {
+        val output = DataOutputStream(ByteArrayOutputStream())
+        assertThrows(IOException::class.java) {
+            PttPacketProtocol.write(
+                output,
+                PttPacketProtocol.TYPE_AUDIO,
+                ByteArray(PttAudioFormat.FRAME_BYTES + 2)
+            )
+        }
+    }
+
+    @Test
     fun rejectsAudioFrameLongerThanTwentyMillisecondsOnRead() {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use {
