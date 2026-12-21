@@ -49,5 +49,11 @@ Anotar por separado si el router tiene aislamiento de clientes. Si la conexión 
 - TCP en LAN; no equivale a conectividad entre redes distintas.
 - La cola limitada prioriza audio reciente descartando frames antiguos bajo congestión; esto puede producir cortes audibles.
 - La reproducción usa una salida serializada. No hay todavía mezcla de voces simultáneas con sincronización por participante.
+- El formato de paquete actual contiene tipo, longitud y payload; **no incluye identificador de participante, número de secuencia ni marca temporal**. El socket identifica el origen mientras la conexión está activa, pero esos metadatos no viajan con cada frame. Por eso aún no se pueden medir pérdidas, reordenamiento lógico ni latencia por emisor de forma fiable, ni sincronizar una futura mezcla multipista.
+- Antes de introducir esos campos debe versionarse el protocolo o acordarse una negociación compatible; no cambiar el encuadre unilateralmente porque rompería la interoperabilidad entre versiones.
 - La ejecución de CI valida compilación y pruebas automatizadas, no micrófonos, altavoces, acústica, latencia ni interoperabilidad entre modelos Android.
 - No usar una red pública ni publicar el puerto 8988: este prototipo no documenta autenticación ni cifrado de extremo a extremo.
+
+## Siguiente paso técnico
+
+Diseñar una versión de protocolo compatible que añada identidad estable de participante y secuencia por emisor. Añadir pruebas de ida y vuelta y de rechazo de versiones incompatibles antes de modificar el flujo de audio en producción.
