@@ -118,6 +118,20 @@ class PttPacketProtocolTest {
     }
 
     @Test
+    fun rejectsTruncatedAudioFrameWhenTcpConnectionClosesMidPayload() {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use {
+            it.writeByte(PttPacketProtocol.TYPE_AUDIO)
+            it.writeInt(PttAudioFormat.FRAME_BYTES)
+            it.write(ByteArray(PttAudioFormat.FRAME_BYTES - 1))
+        }
+
+        assertThrows(EOFException::class.java) {
+            PttPacketProtocol.read(DataInputStream(ByteArrayInputStream(bytes.toByteArray())))
+        }
+    }
+
+    @Test
     fun readsFramesCorrectlyWhenTcpInputArrivesInSmallFragments() {
         val payload = ByteArray(PttAudioFormat.FRAME_BYTES) { (it * 7).toByte() }
         val encoded = ByteArrayOutputStream()
