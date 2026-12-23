@@ -490,7 +490,10 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
                         }
                     }
                 } catch (e: Exception) {
-                    if (sessionEpoch.isCurrent(sessionToken)) {
+                    // AudioRecord.stop() may unblock read() with an error code.
+                    // A user-requested PTT release is normal and must not be
+                    // reported as a microphone or network failure.
+                    if (sending.get() && sessionEpoch.isCurrent(sessionToken)) {
                         sending.set(false)
                         Log.e("NextelLAN", "Error enviando audio", e)
                         onStatus("Se perdió la conexión de audio")
