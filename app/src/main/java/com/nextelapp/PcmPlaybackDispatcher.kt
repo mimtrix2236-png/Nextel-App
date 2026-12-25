@@ -51,8 +51,10 @@ internal class PcmPlaybackDispatcher(
                 while (!closed.get()) {
                     try {
                         val queued = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                        // La generación viaja con el frame: clear() también invalida
-                        // un elemento que el worker ya haya retirado de la cola.
+                        // La generación viaja con el frame: clear() invalida los
+                        // frames en cola, incluso si el worker ya los retiró pero
+                        // todavía no comenzó writeFrame(). Una escritura ya iniciada
+                        // no puede cancelarse mediante clear().
                         if (queued.generation == generation.get() && !closed.get()) {
                             try {
                                 writeFrame(queued.bytes)
@@ -74,7 +76,7 @@ internal class PcmPlaybackDispatcher(
         }
     }
 
-    /** Descarta audio de la sesión anterior sin detener el despachador reutilizable. */
+    /** Descarta audio de la sesión anterior que aún no haya comenzado a reproducirse. */
     fun clear() {
         synchronized(lifecycleLock) {
             generation.incrementAndGet()
