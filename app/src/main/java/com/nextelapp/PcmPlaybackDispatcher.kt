@@ -51,10 +51,10 @@ internal class PcmPlaybackDispatcher(
                 while (!closed.get()) {
                     try {
                         val queued = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                        // La generación viaja con el frame: clear() invalida los
-                        // frames en cola, incluso si el worker ya los retiró pero
-                        // todavía no comenzó writeFrame(). Una escritura ya iniciada
-                        // no puede cancelarse mediante clear().
+                        // La generación se comprueba justo antes de despachar el frame.
+                        // Si clear() ocurre después de esta comprobación, el frame ya se
+                        // considera en curso aunque writeFrame() todavía no haya entrado;
+                        // clear() no puede cancelar una escritura admitida.
                         if (queued.generation == generation.get() && !closed.get()) {
                             try {
                                 writeFrame(queued.bytes)
