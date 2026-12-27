@@ -151,4 +151,28 @@ class PcmPlaybackDispatcherTest {
         }
     }
 
+
+    @Test
+    fun closeInterruptsAnActivePlaybackWorker() {
+        val playbackEntered = CountDownLatch(1)
+        val playbackInterrupted = CountDownLatch(1)
+        val dispatcher = PcmPlaybackDispatcher(capacity = 1, frameBytes = 2) {
+            playbackEntered.countDown()
+            try {
+                CountDownLatch(1).await()
+            } catch (error: InterruptedException) {
+                playbackInterrupted.countDown()
+                throw error
+            }
+        }
+        assertTrue(dispatcher.offer(byteArrayOf(1, 1)))
+        assertTrue(playbackEntered.await(1, TimeUnit.SECONDS))
+        dispatcher.close()
+        assertTrue(
+            "close() no interrumpió el trabajador de reproducción",
+            playbackInterrupted.await(1, TimeUnit.SECONDS)
+        )
+        assertFalse(dispatcher.offer(byteArrayOf(2, 2)))
+    }
+
 }
