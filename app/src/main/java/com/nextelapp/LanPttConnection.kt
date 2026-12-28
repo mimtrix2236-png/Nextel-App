@@ -217,22 +217,30 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
     private fun finishClientSession(sessionSocket: Socket, token: Long) {
         try { sessionSocket.close() } catch (_: Exception) { }
 
-        val shouldStopCapture = synchronized(this) {
+        val cleanup = synchronized(this) {
             if (!sessionEpoch.isCurrent(token) || socket !== sessionSocket) {
-                false
+                false to null
             } else {
                 connected.set(false)
                 clientAudioQueue.close()
-                clientAudioWriter?.interrupt()
+                val writer = clientAudioWriter
+                writer?.interrupt()
                 clientAudioWriter = null
                 socket = null
                 clientInput = null
                 clientOutput = null
-                true
+                true to writer
             }
         }
 
-        if (shouldStopCapture) stopTalking()
+        if (cleanup.first) {
+            // The socket is already closed, so a blocked TCP write should unwind.
+            // Join outside the connection monitor to avoid blocking room operations.
+            try { cleanup.second?.join(400) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            stopTalking()
+        }
     }
 
     private fun handlePeer(peer: Peer, token: Long) {
