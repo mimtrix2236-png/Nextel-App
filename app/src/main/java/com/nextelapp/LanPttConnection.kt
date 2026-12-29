@@ -264,9 +264,21 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
             // El cierre de socket es la señal normal de salida de un participante.
         } finally {
             val removed = peers.remove(peer)
+            // Close the socket first so a writer blocked in TCP output can unwind.
             peer.audioQueue.close()
-            peer.writerThread?.interrupt()
             try { peer.socket.close() } catch (_: Exception) { }
+            val writer = peer.writerThread
+            writer?.interrupt()
+            if (writer != null && writer !== Thread.currentThread()) {
+                try {
+                    writer.join(400)
+                    if (writer.isAlive) {
+                        Log.w("NextelLAN", "El escritor de audio del participante no terminó dentro del plazo")
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
             if (removed && isCurrentHost(token)) {
                 if (peers.isEmpty()) stopTalking()
                 updateHostStatus(token)
