@@ -576,10 +576,23 @@ class LanPttConnection(private val onStatus: (String) -> Unit) {
         stopTalking()
         try { socket?.close() } catch (_: Exception) { }
         try { server?.close() } catch (_: Exception) { }
-        peers.forEach {
-            it.audioQueue.close()
-            it.writerThread?.interrupt()
-            try { it.socket.close() } catch (_: Exception) { }
+        // Close every peer socket before waiting: this unblocks writers stuck in TCP output.
+        // The writer does not acquire the connection monitor, so the bounded join is safe here.
+        peers.forEach { peer ->
+            try { peer.socket.close() } catch (_: Exception) { }
+            peer.audioQueue.close()
+            val writer = peer.writerThread
+            writer?.interrupt()
+            if (writer != null && writer !== Thread.currentThread()) {
+                try {
+                    writer.join(400)
+                    if (writer.isAlive) {
+                        Log.w("NextelLAN", "El escritor de audio siguió activo tras cerrar la sala")
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
         }
         peers.clear()
         clientAudioQueue.close()
