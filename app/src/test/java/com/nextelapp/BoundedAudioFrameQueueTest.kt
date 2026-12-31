@@ -87,6 +87,19 @@ class BoundedAudioFrameQueueTest {
         }
     }
 
+    @Test
+    fun closeDiscardsFramesThatWereQueuedBeforeShutdown() {
+        val queue = BoundedAudioFrameQueue(capacity = 2, frameBytes = 2)
+        queue.offer(byteArrayOf(1, 2))
+        queue.offer(byteArrayOf(3, 4))
+
+        queue.close()
+
+        assertTrue(queue.isClosed())
+        assertEquals(0, queue.size())
+        assertNull(queue.take())
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsFramesWithUnexpectedSize() {
         BoundedAudioFrameQueue(capacity = 2, frameBytes = 2).offer(byteArrayOf(1))
