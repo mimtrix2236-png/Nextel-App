@@ -47,7 +47,14 @@ internal class BoundedAudioFrameQueue(
     fun take(): ByteArray? {
         while (true) {
             val frame = queue.poll(100, TimeUnit.MILLISECONDS)
-            if (frame != null) return frame
+            if (frame != null) {
+                // Linearize delivery with close(): if shutdown wins the lock
+                // after poll() removes a frame, that frame must not escape.
+                synchronized(lifecycleLock) {
+                    if (closed.get()) return null
+                    return frame
+                }
+            }
             if (closed.get()) return null
         }
     }
