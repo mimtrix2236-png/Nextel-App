@@ -47,6 +47,26 @@ class PttPacketProtocolTest {
     }
 
     @Test
+    fun rejectsTextPayloadAboveMaximumOnWrite() {
+        val output = DataOutputStream(ByteArrayOutputStream())
+        assertThrows(IOException::class.java) {
+            PttPacketProtocol.write(
+                output,
+                PttPacketProtocol.TYPE_TEXT,
+                ByteArray(PttPacketProtocol.MAX_PACKET_BYTES + 1)
+            )
+        }
+    }
+
+    @Test
+    fun rejectsUnknownPacketTypeOnWrite() {
+        val output = DataOutputStream(ByteArrayOutputStream())
+        assertThrows(IOException::class.java) {
+            PttPacketProtocol.write(output, 99, byteArrayOf(1))
+        }
+    }
+
+    @Test
     fun rejectsAudioFrameShorterThanTwentyMillisecondsOnWrite() {
         val output = DataOutputStream(ByteArrayOutputStream())
         assertThrows(IOException::class.java) {
